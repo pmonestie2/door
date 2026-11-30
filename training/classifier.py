@@ -15,7 +15,7 @@ from torchvision import datasets, models, transforms
 CLASSES = ['obstructed', 'unobstructed']
 ROOT = Path(__file__).resolve().parent
 DATA_ROOT = Path.home() / "Documents/code/CATDOOR_TRAINING"
-DEFAULT_MODEL = ROOT.parent / "fat_cat_model/model.pt"
+DEFAULT_MODEL = ROOT.parent / "obstruction_model/model.pt"
 
 
 def load_image(path):
@@ -106,9 +106,10 @@ def evaluate(model, dataset, threshold):
         dict: Counts of missed obstructions and false alarms, plus obstruction recall.
     """
     model.eval()
+    device = next(model.parameters()).device
     confusion = torch.zeros((2, 2), dtype=torch.int64)
     for images, labels in DataLoader(dataset, batch_size=16):
-        scores = model(images).softmax(dim=1)[:, 0]
+        scores = model(images.to(device)).softmax(dim=1)[:, 0].cpu()
         predictions = (scores < threshold).long()
         for actual, predicted in zip(labels, predictions):
             confusion[actual, predicted] += 1
@@ -119,8 +120,10 @@ def evaluate(model, dataset, threshold):
             'obstructed_recall': hits / (hits + misses) if hits + misses else None}
 
 
-def train(samples, output, epochs, learning_rate, validation, threshold):
+def train(samples, output, epochs, learning_rate, validation, threshold, device=None):
     """Train only the linear head and save weights, class names, and preprocessing version."""
+    device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
+    print("Training device:", device, flush=True)
     torch.manual_seed(42)
     dataset = load_dataset(samples, training=True)
     validation_data = load_dataset(validation) if validation else None
@@ -134,10 +137,10 @@ def train(samples, output, epochs, learning_rate, validation, threshold):
     print('Training photos:', dict(zip(CLASSES, counts.tolist())), flush=True)
     if validation_data is None:
         print('No independent validation set: training fit is NOT validation accuracy.', flush=True)
-    model = make_model(pretrained=True)
+    model = make_model(pretrained=True).to(device)
     optimizer = torch.optim.AdamW(model.classifier.parameters(), lr=learning_rate,
                                  weight_decay=0.01)
-    loss_function = nn.CrossEntropyLoss(weight=counts.sum() / (2 * counts.float()))
+    loss_function = nn.CrossEntropyLoss(weight=(counts.sum() / (2 * counts.float())).to(device))
     loader = DataLoader(dataset, batch_size=16, shuffle=True)
     for epoch in range(epochs):
         # Keep frozen BatchNorm running statistics fixed, even during training.
@@ -146,7 +149,7 @@ def train(samples, output, epochs, learning_rate, validation, threshold):
         total_loss = 0.0
         for images, labels in loader:
             optimizer.zero_grad()
-            loss = loss_function(model(images), labels)
+            loss = loss_function(model(images.to(device)), labels.to(device))
             loss.backward()
             optimizer.step()
             total_loss += loss.item()
@@ -155,10 +158,10 @@ def train(samples, output, epochs, learning_rate, validation, threshold):
     fit = evaluate(model, load_dataset(samples), threshold)
     validation_metrics = evaluate(model, validation_data, threshold) if validation_data else None
     output.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({'state_dict': model.state_dict(), 'classes': CLASSES,
+    torch.save({'state_dict': {name: value.detach().cpu() for name, value in model.state_dict().items()}, 'classes': CLASSES,
                 'architecture': 'mobilenet_v3_small_linear',
                 'preprocessing': 'letterbox224_imagenet_v1', 'threshold': threshold}, output)
-    report = {'training_fit': fit, 'validation': validation_metrics,
+    report = {'device': device, 'training_fit': fit, 'validation': validation_metrics,
               'threshold': threshold, 'epochs': epochs,
               'training_files': [str(Path(p).resolve()) for p, _ in dataset.samples],
               'validation_files': [str(Path(p).resolve()) for p, _ in validation_data.samples]
@@ -206,6 +209,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     training = commands.add_parser('train')
+    training.add_argument('--device', choices=('cpu', 'mps'))
     training.add_argument('--samples', type=Path, default=DATA_ROOT / 'samples')
     training.add_argument('--output', type=Path, default=DATA_ROOT / 'candidate.pt')
     training.add_argument('--validation', type=Path, help='Separate recording, same class folders')
@@ -222,7 +226,7 @@ def main():
         if args.epochs < 1 or args.learning_rate <= 0 or not 0 < args.threshold < 1:
             parser.error('Require epochs >= 1, learning-rate > 0, and 0 < threshold < 1')
         train(args.samples, args.output, args.epochs, args.learning_rate,
-              args.validation, args.threshold)
+              args.validation, args.threshold, args.device)
     else:
         print(json.dumps(Classifier(args.model).predict(args.image, args.threshold)))
 

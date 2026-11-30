@@ -37,6 +37,8 @@ def pull_photo(server="http://127.0.0.1:8080"):
         status = request_json(status_url)
         if status["status"] == "complete":
             return status["image"]
+        if status["status"] == "failed":
+            raise OSError(status.get("error", "Photo classification failed"))
         if status["status"] == "timed_out":
             break
         time.sleep(0.5)

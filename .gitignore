@@ -17,10 +17,19 @@ android/.idea/
 *~
 \#*\#
 *.apk
-fat_cat_model/backups/
+obstruction_model/backups/
 
 # Training data and generated runs stay outside version control
 training/.venv/
 training/samples/
 training/validation/
 training/training-runs/
+
+# Local inference model selection
+obstruction_model/selected-model.txt
+obstruction_model/selected-model.tmp
+
+# Local restore inventories and rollback checkpoint
+RESTORED.txt
+environment-restored.txt
+obstruction_model/*.previous

@@ -23,11 +23,13 @@ PIN or Google account verification after factory reset.
 ## Use
 
 1. Connect the phone to the Pi's Wi-Fi network and open Cat Door Camera.
-2. Enter `http://<PI-IP>:8080`. Default: `http://pi3:8080`. If the phone cannot resolve `pi3`, use the Pi's numerical LAN IP instead.
-3. Adjust the yellow crop rectangle over the live preview.
-4. Leave the switch off for **Push** and choose an interval (1, 2, 5, 10, 30, or
-   60 seconds), or enable **Pull** to
-   respond to the Pi. Tap **Start**. Tap **Stop** before changing settings.
+2. Enter `http://picat.local:8080`. If the phone cannot resolve `picat.local`, use the Pi's numerical LAN IP instead. Version 1.10 migrates the old `pi3` default to `picat.local`; custom server addresses are preserved.
+3. Adjust the yellow crop rectangle using independent horizontal width and vertical
+   height sliders, plus horizontal and vertical position sliders.
+4. Leave the switch off for **Push** and choose an interval (1–60 seconds), or
+   enable **Pull** to respond to the Pi. Tap **Start**. While running, change mode
+   and Push interval from the Camera controls at `http://picat.local:8080`.
+   Tap **Stop** before changing the server address or crop.
 5. In Pull mode, click **Take photo** on the Pi website or run:
    `python3 /home/pi/door/pull_photo.py`.
 
@@ -100,16 +102,19 @@ copy `settings.gradle`, `build.gradle`, `gradle.properties`, and the `app` sourc
 to a local directory such as `/tmp/catdoor-android-build`, and use that directory
 with `-p` instead. This APK was built that way and copied back here.
 
-## Overnight light
+## Capture light
 
-The rear camera LED turns on only while taking a photo from **18:00 through
-07:59**, using phone local time. Version 1.5 gives the lit preview **1.5 seconds**
+Version 1.13 follows the Pi's `flash_enabled` setting. The Pi defaults to lighting
+**every photo, day or night** via `CAMERA_FLASH_ENABLED` in `door.py`.
+Pull commands carry the choice per photo; Push mode gets it from `/camera/settings`
+and waits for an initial setting before capturing. Upgrade the Pi code before this app.
+The lit preview gets **1.5 seconds**
 to settle its exposure before taking the photo, then keeps the light on until the
 JPEG arrives. It turns off before
 processing or uploading, and stays off while waiting for Pull requests or between
 Push captures. Stop, capture errors, and capture timeout also turn it off. This
 works with the screen off. Door position does not control the light; a requested
-nighttime photo can use it whether the door is raised or lowered.
+photo can use it whether the door is raised or lowered.
 
 Version 1.4 fixes the idle torch remaining on overnight.
 
@@ -132,13 +137,14 @@ Full-resolution still capture replaces preview-frame uploads. The same saved cro
 is applied before resizing. Push intervals are selectable and saved between runs;
 10 seconds remains the default. Stop the run to change the interval. A slow photo
 or upload skips intervening timer ticks instead of overlapping or queuing work.
-Pull mode remains exclusively controlled by Pi capture requests.
+Pull photos remain controlled by Pi capture requests. Version 1.10 also allows
+mode and interval changes from the website during a run.
 
 ## Version 1.6: camera idle between Pull requests
 
 Pull mode releases the camera and its preview surface while awaiting a Pi request,
 and again immediately after receiving the captured JPEG. It opens the camera on
-request and allows 1.5 seconds of preview settling before capture; at night this
+request and allows 1.5 seconds of preview settling before capture; this
 also serves as the light warm-up. Camera errors, Stop, and frame timeout release it.
 Push mode keeps its preview for periodic captures. Networking and the CPU wake lock remain
 active so Pull requests can still arrive while the screen sleeps.
@@ -148,3 +154,71 @@ active so Pull requests can still arrive while the screen sleeps.
 Removed the high-performance Wi-Fi lock and unused Wi-Fi permissions. Android can
 manage Wi-Fi power normally between requests. The CPU wake lock remains active
 during a run for screen-off operation.
+
+## Version 1.8: on-demand phone status
+
+The Pi website's **Phone status** link requests fresh battery temperature, charge,
+and camera-app CPU usage through the existing Pull connection. The app samples its
+own CPU for two seconds without opening the camera, then returns the readings.
+100% CPU means one fully occupied core; this excludes Android camera services.
+There is no periodic metrics collection. Start the app in Pull mode to respond.
+
+## Version 1.9: recover from camera stalls
+
+A camera error or missing JPEG now releases the camera and resumes Pull polling
+after two seconds, instead of stopping the service. The next request opens a fresh
+camera session; the failed request still expires without a photo. Push retries on
+its next tick. Old callbacks from a failed capture are ignored. Stop still stops
+the service, and this does not add automatic restart after a process crash.
+
+
+## Version 1.10: website mode and frequency controls
+
+Start the Android app once, then use **Camera → Phone mode / Push interval →
+Apply to phone** on the Pi homepage. Choose Push or Pull and any whole interval
+from 1–60 seconds. The running phone checks for changes every two seconds in both
+modes, including with the screen off. A change waits for any current photo/upload
+to finish; it does not cancel that photo. Push still skips ticks while busy.
+The website shows reported settings and whether a change is still queued.
+The phone saves applied settings and shows them when reopened. Settings may be
+queued while disconnected and apply when the phone reconnects. The Pi keeps its
+queued settings until the web server restarts; the phone retains its saved settings.
+This control requires the updated Android APK and Pi web server. It cannot start
+a stopped app remotely. Phone status requests still require Pull mode.
+
+
+## Version 1.11: independent crop width and height
+
+The stopped app now has separate **Horizontal crop size (width)** and
+**Vertical crop size (height)** sliders, each covering 20–100% of the preview.
+The crop can be wide, tall, or any rectangle; its aspect ratio is unrestricted.
+The yellow outline and uploaded JPEG use the same width, height, and position.
+Existing crops are preserved by using the old size for both dimensions until
+changed. Width and height persist separately. Stop to adjust the crop, then Start
+again; Push/Pull mode and interval can still be changed from the website.
+
+
+## Version 1.14: retained phone diagnostics
+
+Phone status now includes app/device versions, active and saved mode, whether a
+saved mode exists, the source of mode changes, capture/frame progress and age,
+upload/check-in ages, failure counts, network state, battery/charging, wake lock,
+Doze/battery optimization, and available memory. The last error and ten recent
+start/stop, Pi mode-change, and distinct error events survive app restarts. An
+unclean previous session is reported on next start; Android kills and power loss
+cannot reliably record their cause.
+
+The existing two-second settings poll also sends a diagnostic snapshot in either
+Push or Pull mode, independently of a pending capture/upload. Updated Pi code
+shows its last received snapshot and timestamp even when a fresh status request
+times out. These cached Pi snapshots are held in memory until a controller
+restart; the phone's retained error/events are sent again on reconnection. Ages
+are measured at snapshot time, so check the receipt timestamp before interpreting
+them. Fresh two-second CPU sampling still requires Pull mode. No status response
+proves the camera can take a photo.
+
+Install the APK and update `door_camera.py`, `door_web.py`, and `door_ui.py` on the
+Pi to see these diagnostics. Restarting the Pi controller loads those changes
+and performs its normal startup lowering. The new app still captures with older
+Pi code, which ignores the additional diagnostic fields. Network-state access is
+a normal Android permission; no new runtime prompt is required.

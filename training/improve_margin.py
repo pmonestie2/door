@@ -14,11 +14,12 @@ def features(model, dataset):
     """Returns:
         tuple: Frozen feature tensors and their class labels.
     """
+    device = next(model.parameters()).device
     values, labels = [], []
     with torch.no_grad():
         for images, targets in DataLoader(dataset, batch_size=8):
-            values.append(model.avgpool(model.features(images)).flatten(1))
-            labels.append(targets)
+            values.append(model.avgpool(model.features(images.to(device))).flatten(1))
+            labels.append(targets.to(device))
     return torch.cat(values), torch.cat(labels)
 
 
@@ -48,17 +49,20 @@ def main():
     """Search complete head-training curves without training on validation images."""
     torch.set_num_threads(2)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--device', choices=('cpu', 'mps'))
     parser.add_argument('--data-root', type=Path, default=DATA_ROOT)
     parser.add_argument('--baseline', type=Path, default=DEFAULT_MODEL)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    device = args.device or ("mps" if torch.backends.mps.is_available() else "cpu")
+    print("Training device:", device, flush=True)
     output = args.output or args.data_root / 'training-runs' / datetime.now().strftime('%Y%m%d-%H%M%S')
     output.mkdir(parents=True, exist_ok=False)
     train = load_dataset(args.data_root / 'samples')
     valid = load_dataset(args.data_root / 'validation')
     hashes = {hashlib.sha256(Path(p).read_bytes()).digest() for p, _ in train.samples}
     assert not any(hashlib.sha256(Path(p).read_bytes()).digest() in hashes for p, _ in valid.samples)
-    model = make_model(pretrained=True, pooling='avg2').eval()
+    model = make_model(pretrained=True, pooling='avg2').to(device).eval()
     train.transform = valid.transform = preprocessing(size=384, normalization='rgb')
     x, y = features(model, train)
     vx, vy = features(model, valid)
@@ -66,9 +70,10 @@ def main():
     checkpoint = torch.load(args.baseline, map_location='cpu', weights_only=True)
     if (checkpoint.get('input_size', 224) != 384 or checkpoint.get('pooling') != 'avg2'
             or checkpoint.get('normalization', 'rgb') != 'rgb'
-            or any(not torch.equal(value, current.model.features.state_dict()[name])
+            or any(not torch.equal(value.cpu(), current.model.features.state_dict()[name])
                    for name, value in model.features.state_dict().items())):
         raise ValueError('Baseline must use the same frozen RGB 384px avg2 feature extractor')
+    current.model.classifier.to(device)
     baseline = measure(current.model.classifier, x, y, vx, vy)
     (output / 'baseline.json').write_text(json.dumps(baseline, indent=2) + '\n')
     print('Baseline:', json.dumps(baseline), flush=True)
@@ -77,14 +82,14 @@ def main():
     checkpoint['threshold'] = baseline['threshold']
     torch.save(checkpoint, output / 'model.pt')
     (output / 'model.json').write_text(json.dumps(dict(baseline, selected='baseline'), indent=2) + '\n')
-    counts = torch.bincount(y, minlength=2)
+    counts = torch.bincount(torch.tensor(train.targets), minlength=2).to(device)
     history = []
     for seed in (42, 7):
         for lr in (.0003, .001, .003):
             for decay in (.01, .1):
                 for smoothing in (0., .1):
                     torch.manual_seed(seed)
-                    head = nn.Linear(x.shape[1], 2)
+                    head = nn.Linear(x.shape[1], 2).to(device)
                     optimizer = torch.optim.AdamW(head.parameters(), lr=lr, weight_decay=decay)
                     loss_fn = nn.CrossEntropyLoss(weight=counts.sum() / (2 * counts.float()), label_smoothing=smoothing)
                     for epoch in range(1, 601):
@@ -102,7 +107,7 @@ def main():
                         if rank < best:
                             best = rank
                             model.classifier.load_state_dict(head.state_dict())
-                            torch.save(dict(state_dict=model.state_dict(), classes=CLASSES,
+                            torch.save(dict(state_dict={name: value.detach().cpu() for name, value in model.state_dict().items()}, classes=CLASSES,
                                             architecture='mobilenet_v3_small_linear', preprocessing='letterbox_imagenet_v2',
                                             normalization='rgb', input_size=384, pooling='avg2', threshold=row['threshold']), output / 'model.pt')
                             (output / 'model.json').write_text(json.dumps(row, indent=2) + '\n')
@@ -115,6 +120,8 @@ def main():
         (output / (name + '-predictions.json')).write_text(json.dumps(rows, indent=2) + '\n')
         report[name + '_files'] = [str(Path(p).resolve()) for p, _ in data.samples]
         report[name + '_errors'] = sum(row['actual'] != row['label'] for row in rows)
+    report['device'] = device
+    report['model_name'] = 'FT_MOBILENET'
     report['model_sha256'] = hashlib.sha256((output / 'model.pt').read_bytes()).hexdigest()
     report['validation_use'] = 'Repeated model selection, not independent testing.'
     (output / 'model.json').write_text(json.dumps(report, indent=2) + '\n')

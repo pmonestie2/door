@@ -70,10 +70,10 @@ the images for obstruction detection. It does not save images to the Photos app.
 - `GET /camera/latest`: JSON filename, phone capture time, and Pi receipt time.
 
 Uploads are limited to 2 MiB and must have JPEG start/end markers; the receiver
-checks framing, not full image decoding. Images and timestamp sidecars are saved
-under `door/camera_images/`. Keep that directory writable. All uploaded images
-and their timestamp sidecars are retained for labeling and training; uploads
-never prune older images.
+checks framing, not full image decoding. Only JPEGs are saved under
+`door/camera_images/`; no JSON sidecars are written. Keep that directory writable.
+Request metadata stays in memory. Pull uploads prune to `KEEP_IMAGES_AFTER_PULL`;
+Push uploads accumulate until the next Pull cleanup.
 
 This uses the existing trusted-LAN server with no login. Do not expose it to the
 Internet. Local HTTP is enabled through the app's local networking exception.
