@@ -23,12 +23,8 @@ PIN or Google account verification after factory reset.
 ## Use
 
 1. Connect the phone to the Pi's Wi-Fi network and open Cat Door Camera.
-2. Enter `http://picat.local:8080` or keep `http://picat:8080`. Since version
-   1.15, after two consecutive connection failures the next request looks up
-   `picat.local` directly over multicast DNS on Wi-Fi. The app keeps the result
-   in memory and repeats discovery if the address stops working. Stop and Start
-   clear it. The saved address stays unchanged. Other hostnames and numeric
-   addresses continue to use the configured URL.
+2. Enter `http://picat.local:8080` or keep `http://picat:8080`. Both support
+   [automatic network recovery](#network-recovery) in version 1.15.
 3. Adjust the yellow crop rectangle using independent horizontal width and vertical
    height sliders, plus horizontal and vertical position sliders.
 4. Leave the switch off for **Push** and choose an interval (1–60 seconds), or
@@ -96,11 +92,12 @@ open this directory and configure Gradle 8.9, Java 17, and Android SDK 35.
 
 ## Build verification
 
-The debug APK was built successfully with Gradle 8.9 and Java 17. Android lint
-completed with no errors (remaining warnings concern fixed portrait orientation,
-English-only UI strings, and SDK metadata). APK signature verification passed;
-its declared minimum is API 22 (Android 5.1). Physical camera orientation, image
-quality, permissions, and Pi connectivity still need checking on your phone.
+Version 1.15 passed the debug build, Android lint, APK signature verification,
+and the standalone mDNS response tests. On a Nexus 5X running Android 8.1,
+the app recovered after two failed attempts to resolve `picat`, kept the saved
+URL, and answered a status request with the screen off. The Pi received two
+photos and ran obstruction inference. Check framing and image quality whenever
+you move the phone.
 
 The project directory is mounted from the Pi. If Gradle stalls on that filesystem,
 copy `settings.gradle`, `build.gradle`, `gradle.properties`, and the `app` sources
@@ -123,8 +120,8 @@ photo can use it whether the door is raised or lowered.
 
 Version 1.4 fixes the idle torch remaining on overnight.
 
-Version 1.1 changes the default server to `http://pi3:8080` and migrates the old
-`http://pi3.local:8080` default. Other saved server addresses are preserved.
+The app migrates the old `http://pi3:8080` and `http://pi3.local:8080` defaults
+to `http://picat.local:8080`. Other saved addresses are preserved.
 
 ## Version 1.2: screen-off operation
 
@@ -228,11 +225,31 @@ and performs its normal startup lowering. The new app still captures with older
 Pi code, which ignores the additional diagnostic fields. Network-state access is
 a normal Android permission; no new runtime prompt is required.
 
+## Network recovery
 
-## Reconnection and status in 1.15
+The phone connects to the Pi. After a router or Wi-Fi change, leave the app
+running and check that both devices are on the same LAN. Guest networks can
+block communication between devices or filter multicast traffic.
 
-Pull and settings requests each refresh the Pi address after two failed connections.
-The phone keeps sending full diagnostics with the settings poll. On-demand status
-replies carry fresh CPU and battery metrics only, so they fit the Pi’s 1024-byte
-request limit. A successful command poll clears the current connection error
-while preserving error history.
+Starting in 1.15, the camera and settings connections track failures separately.
+After two consecutive connection failures to `picat` or `picat.local`, the next
+request asks for the IPv4 address of `picat.local` over multicast DNS (mDNS).
+If no answer arrives, the app tries the saved hostname through Android again.
+It repeats discovery if the address stops working. The discovered address stays
+in memory until **Stop**. The saved URL never changes. Other hostnames and
+numeric IP addresses use the configured URL without mDNS discovery.
+
+### Check recovery without moving the door
+
+1. Open [Phone status](http://picat.local:8080/phone-status) on the Pi website.
+   Reload after a few seconds and check that **Last phone contact** advances.
+   The last error and retry counts can remain visible after recovery.
+2. If contact stays stale, confirm the app is running in **Pull** mode. Tap
+   **Stop** and **Start** to clear the in-memory address and reconnect. Check
+   Wi-Fi isolation and multicast settings if both hostnames still fail.
+3. With the phone facing the doorway, select **Run inference** on the Pi website.
+   Confirm a fresh photo and score. A heartbeat alone only confirms connectivity.
+
+Version 1.15 sends full diagnostics with the settings poll. On-demand status
+replies carry fresh CPU and battery metrics only, keeping each reply within the
+Pi’s 1024-byte request limit.

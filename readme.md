@@ -35,7 +35,7 @@ Open **[picat.local:8080](http://picat.local:8080)** on the local network.
 | **Take photo / Latest photo** | Requests a fresh capture / displays the latest upload. |
 | **Run inference** | Checks a fresh photo without moving the door; shows its obstruction score and threshold. |
 | **Recent Inferences** | Shows the last 20 classified uploads (restored from image filenames after restart; scores and thresholds unavailable for restored results), newest first, with model, classification, obstruction score, threshold, and a link to each image. |
-| **Phone status** | Requests Android battery/CPU and capture, mode, error, network, and power diagnostics in Pull mode; app 1.14 also sends timestamped diagnostic heartbeats in either mode. |
+| **Phone status** | Shows the last Android check-in and diagnostics in either mode (1.14+). Pull mode also supports a fresh battery and CPU reading. |
 | **Activity graph** | Defaults to hourly activity over the last 24 hours; Previous / Next page through earlier windows with the same bucketing. Also offers daily, hour-of-day, and archived log views. |
 
 Both Close controls return to automatic operation: the magnet or an active
@@ -121,8 +121,15 @@ that lowering and settling cycle. Restarting also clears manual holds.
 ## Phone camera
 
 Install and configure the [Android app](android/README.md) or
-[iPhone app](ios/README.md). Use `http://picat.local:8080` as the server address
-(`http://picat:8080` or the Pi's LAN IP also works if that is what the phone resolves).
+[iPhone app](ios/README.md). Use `http://picat.local:8080` as the server address.
+If Android already has `http://picat:8080` saved, keep it. The phone initiates
+the connection, so the Pi needs no record of the phone’s IP address.
+
+Android 1.15 automatically looks up `picat.local` over multicast DNS after two
+consecutive connection failures with either hostname. A saved numeric IP stays
+fixed. See [Android network recovery](android/README.md#network-recovery) for
+how to check the connection after a Wi-Fi change.
+
 Frame the doorway, select **Pull**, and tap **Start**.
 
 - **Pull** is required for automatic obstruction checks. The phone waits on an
@@ -243,7 +250,8 @@ sudo systemctl enable --now catdoor
 
 | Symptom | What to check |
 |---|---|
-| Photo request times out | Phone power, Wi-Fi, server address, Pull mode, and whether capture is started. |
+| Phone loses contact after a Wi-Fi change | Check that the phone and Pi share a LAN that allows multicast. Reload **Phone status** and check whether **Last phone contact** advances. |
+| Photo request times out | Check phone power, Wi-Fi, and the saved server address. Confirm capture is running in Pull mode, then use **Take photo** to verify a fresh upload. |
 | Door stays open | Website hold, schedule, sensor activity, and the check result in `~/door.log`. |
 | Repeated “previous photo/inference check is still running” | The worker is stuck; restart the service, noting the startup lowering described above. |
 | Website unavailable just after restart | Wait for startup lowering and settling to finish. |
