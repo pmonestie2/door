@@ -23,7 +23,12 @@ PIN or Google account verification after factory reset.
 ## Use
 
 1. Connect the phone to the Pi's Wi-Fi network and open Cat Door Camera.
-2. Enter `http://picat.local:8080`. If the phone cannot resolve `picat.local`, use the Pi's numerical LAN IP instead. Version 1.10 migrates the old `pi3` default to `picat.local`; custom server addresses are preserved.
+2. Enter `http://picat.local:8080` or keep `http://picat:8080`. Since version
+   1.15, after two consecutive connection failures the next request looks up
+   `picat.local` directly over multicast DNS on Wi-Fi. The app keeps the result
+   in memory and repeats discovery if the address stops working. Stop and Start
+   clear it. The saved address stays unchanged. Other hostnames and numeric
+   addresses continue to use the configured URL.
 3. Adjust the yellow crop rectangle using independent horizontal width and vertical
    height sliders, plus horizontal and vertical position sliders.
 4. Leave the switch off for **Push** and choose an interval (1–60 seconds), or
@@ -208,7 +213,7 @@ start/stop, Pi mode-change, and distinct error events survive app restarts. An
 unclean previous session is reported on next start; Android kills and power loss
 cannot reliably record their cause.
 
-The existing two-second settings poll also sends a diagnostic snapshot in either
+The two-second settings poll sends a diagnostic snapshot in either
 Push or Pull mode, independently of a pending capture/upload. Updated Pi code
 shows its last received snapshot and timestamp even when a fresh status request
 times out. These cached Pi snapshots are held in memory until a controller
@@ -222,3 +227,12 @@ Pi to see these diagnostics. Restarting the Pi controller loads those changes
 and performs its normal startup lowering. The new app still captures with older
 Pi code, which ignores the additional diagnostic fields. Network-state access is
 a normal Android permission; no new runtime prompt is required.
+
+
+## Reconnection and status in 1.15
+
+Pull and settings requests each refresh the Pi address after two failed connections.
+The phone keeps sending full diagnostics with the settings poll. On-demand status
+replies carry fresh CPU and battery metrics only, so they fit the Pi’s 1024-byte
+request limit. A successful command poll clears the current connection error
+while preserving error history.

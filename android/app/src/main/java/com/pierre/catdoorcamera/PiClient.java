@@ -8,9 +8,11 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** Local HTTP transport. Each run gets its own cancellable client; nothing is cached. */
+/** Local HTTP transport. Each run gets its own cancellable client; discovered addresses last only for that run. */
 final class PiClient {
     private final String base;
+    private int failures;
+    private String discovered;
     private volatile boolean cancelled;
     private volatile HttpURLConnection connection;
 
@@ -57,7 +59,24 @@ final class PiClient {
      */
     private JSONObject exchange(String path, byte[] body, String capturedAt, String requestId, String contentType) throws Exception {
         if (cancelled) throw new IOException("Stopped");
-        HttpURLConnection current = (HttpURLConnection) new URL(base + path).openConnection();
+        URL target = new URL(base + path);
+        if (failures >= 2 && ("picat".equalsIgnoreCase(target.getHost())
+                || "picat.local".equalsIgnoreCase(target.getHost()))) {
+            discovered = null;
+            try {
+                discovered = PiDiscovery.lookup();
+                android.util.Log.i("PiClient", "Refreshed picat.local to " + discovered);
+            } catch (IOException unavailable) {
+                // Keep trying normal DNS on networks without multicast.
+                android.util.Log.w("PiClient", unavailable.toString());
+            }
+            failures = 0;
+        }
+        if (cancelled) throw new IOException("Stopped");
+        if (discovered != null) {
+            target = new URL(target.getProtocol(), discovered, target.getPort(), target.getFile());
+        }
+        HttpURLConnection current = (HttpURLConnection) target.openConnection();
         connection = current;
         try {
             if (cancelled) throw new IOException("Stopped");
@@ -75,6 +94,7 @@ final class PiClient {
                 try (OutputStream output = current.getOutputStream()) { output.write(body); }
             }
             int status = current.getResponseCode();
+            failures = 0;
             if (status == 204 && body == null) return null;
             if (status != (body == null ? 200 : 201)) throw new IOException("Pi returned HTTP " + status);
             try (InputStream input = current.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -86,6 +106,9 @@ final class PiClient {
                 }
                 return new JSONObject(output.toString("UTF-8"));
             }
+        } catch (IOException failure) {
+            failures++;
+            throw failure;
         } finally {
             current.disconnect();
             connection = null;

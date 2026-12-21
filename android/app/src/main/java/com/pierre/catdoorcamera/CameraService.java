@@ -15,8 +15,6 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 
 /** Owns capture and networking independently of the visible activity. */
 @SuppressWarnings("deprecation")
@@ -286,6 +284,12 @@ public final class CameraService extends Service {
         worker.execute(() -> {
             try {
                 JSONObject command = connection.waitForCommand();
+                handler.post(() -> {
+                    if (running && generation == run && status.startsWith("Pull failed:")) {
+                        status = "Pull: connected, waiting for Pi";
+                        notifyScreen();
+                    }
+                });
                 if (command != null && "status".equals(command.optString("command"))
                         && command.optString("request_id").matches("[0-9a-f]{32}")) {
                     connection.uploadStatus(phoneMetrics(), command.getString("request_id"));
@@ -318,10 +322,8 @@ public final class CameraService extends Service {
         long duration = SystemClock.elapsedRealtime() - elapsed;
         double cpuPercent = 100.0 * (android.os.Process.getElapsedCpuTime() - cpu) / duration;
         Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        FutureTask<JSONObject> snapshot = new FutureTask<>(() -> diagnosticSnapshot());
-        handler.post(snapshot);
+        // The Pi caps status POSTs at 1024 bytes. Full diagnostics travel in pollSettings.
         JSONObject metrics = new JSONObject();
-        metrics.put("diagnostics", snapshot.get(3, TimeUnit.SECONDS));
         metrics.put("app_cpu_percent", cpuPercent);
         metrics.put("sample_ms", duration);
         metrics.put("battery_temperature_c", battery != null && battery.hasExtra(BatteryManager.EXTRA_TEMPERATURE)
